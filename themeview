@@ -1,0 +1,124 @@
+#!/usr/bin/env zsh
+# themeview - preview an oh-my-zsh / zsh prompt theme without installing it.
+#
+# Sources <theme-file> in an isolated zsh context and prints the resulting
+# PROMPT (and RPROMPT) under several simulated conditions: in vs out of a
+# git repo, over SSH or local, after a successful vs failed command, and
+# after a slow command so exec-time displays light up.
+#
+# Usage: themeview <path/to/theme.zsh-theme>
+
+emulate -L zsh
+setopt prompt_subst extended_glob
+zmodload zsh/datetime
+autoload -U add-zsh-hook
+
+if (( $# != 1 )); then
+  print -u2 -- "usage: themeview <path/to/theme.zsh-theme>"
+  exit 64
+fi
+if [[ ! -r $1 ]]; then
+  print -u2 -- "themeview: cannot read: $1"
+  exit 66
+fi
+
+theme_path=${1:A}
+
+# Put the throwaway repo under $HOME so the theme's typical $HOME→~
+# collapse renders cleanly instead of leaking /var/folders/... paths.
+tmp_repo=$(mktemp -d "$HOME/.themeview-XXXXXX") || exit 1
+trap "rm -rf -- ${(q)tmp_repo}" EXIT INT TERM
+
+(
+  cd -- $tmp_repo || exit
+  git init -q -b main 2>/dev/null || git init -q
+  git -c user.email=themeview@example.com -c user.name=themeview \
+      commit --allow-empty -q -m init 2>/dev/null
+) || true
+
+# Reset inherited prompt state so the theme starts from a clean slate.
+PROMPT='' RPROMPT='' PS1='' RPS1=''
+typeset -ga precmd_functions=()
+typeset -ga preexec_functions=()
+
+source -- $theme_path
+
+_tv_strip_ansi() {
+  print -rn -- "${1//$'\e'\[[0-9;]##[a-zA-Z]/}"
+}
+
+# Run all precmd hooks, then expand PROMPT / RPROMPT with $? = $1.
+# RPROMPT, when non-empty, is spliced right-aligned onto the last line of
+# PROMPT — an approximation, since zsh's real renderer overlays it on the
+# cursor line (which here is the last line of PROMPT anyway).
+_tv_render() {
+  local exitcode=$1
+  local fn
+  for fn in $precmd_functions; do $fn 2>/dev/null; done
+
+  local left right
+  ( exit $exitcode ); left=$(print -rP -- "$PROMPT")
+  ( exit $exitcode ); right=$(print -rP -- "$RPROMPT")
+
+  if [[ -z $right ]]; then
+    print -r -- "$left"
+    printf '\e[0m'
+    return
+  fi
+
+  local cols=${COLUMNS:-100}
+  local prefix="" last=$left
+  if [[ $left == *$'\n'* ]]; then
+    prefix="${left%$'\n'*}"$'\n'
+    last="${left##*$'\n'}"
+  fi
+  local lw=${#$(_tv_strip_ansi "$last")}
+  local rw=${#$(_tv_strip_ansi "$right")}
+  local pad=$(( cols - lw - rw ))
+  (( pad < 1 )) && pad=1
+  printf '%s%s%*s%s\n\e[0m' "$prefix" "$last" $pad "" "$right"
+}
+
+_tv_heading() {
+  print -P -- $'\n'"%F{244}── $1 ──%f"
+}
+
+# Wrap the scenario sequence in a function. preexec_functions auto-fire
+# for every top-level command in a zsh script, but NOT for commands inside
+# a function — running here keeps theme preexec hooks under our manual
+# control, which is what the exec-time scenario depends on.
+_tv_run() {
+  print -P -- "%F{244}theme:%f $theme_path"
+
+  # 1. Local, home directory, last command ok.
+  unset SSH_TTY
+  cd -- $HOME
+  _tv_heading "local · home · last command ok"
+  _tv_render 0
+
+  # 2. Local, inside a git repo, last command ok.
+  cd -- $tmp_repo
+  _tv_heading "local · git repo · last command ok"
+  _tv_render 0
+
+  # 3. Local, inside a git repo, last command failed.
+  _tv_heading "local · git repo · last command failed"
+  _tv_render 1
+
+  # 4. Local, after a ~1.2s command — fires preexec, sleeps, then precmd
+  #    runs inside _tv_render, so exec-time displays show real elapsed.
+  local fn
+  for fn in $preexec_functions; do $fn 'sleep 1' 2>/dev/null; done
+  sleep 1.2
+  _tv_heading "local · last command took ~1.2s"
+  _tv_render 0
+
+  # 5. Over SSH, inside a git repo, last command ok.
+  SSH_TTY=/dev/tty
+  _tv_heading "ssh · git repo · last command ok"
+  _tv_render 0
+
+  print
+}
+
+_tv_run
