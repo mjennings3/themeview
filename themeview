@@ -36,6 +36,18 @@ trap "rm -rf -- ${(q)tmp_repo}" EXIT INT TERM
       commit --allow-empty -q -m init 2>/dev/null
 ) || true
 
+# Populate $fg, $bg, $fg_bold, $bg_bold, $reset_color. Stock zsh; many
+# Oh My Zsh themes assume these are set.
+autoload -U colors && colors
+
+# If Oh My Zsh is installed, source just enough of it that themes which
+# call git_prompt_info / read $ZSH_THEME_GIT_PROMPT_* work. We don't load
+# the whole framework — just the git lib.
+: ${ZSH:=$HOME/.oh-my-zsh}
+if [[ -r $ZSH/lib/git.zsh ]]; then
+  source $ZSH/lib/git.zsh 2>/dev/null
+fi
+
 # Reset inherited prompt state so the theme starts from a clean slate.
 PROMPT='' RPROMPT='' PS1='' RPS1=''
 typeset -ga precmd_functions=()

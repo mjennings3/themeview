@@ -78,18 +78,31 @@ The scenarios:
 The throwaway repo is created under `$HOME` (so themes that collapse
 `$HOME` to `~` display cleanly) and removed on exit.
 
-## Limitations
+## Oh My Zsh themes
 
-- **Themes that require the full Oh My Zsh runtime** — anything calling
-  `git_prompt_info`, using `$ZSH_THEME_GIT_PROMPT_*`, expecting OMZ
-  libraries — will source but leave those segments empty. Self-contained
-  themes that talk to git directly work as-is.
+If `~/.oh-my-zsh` (or `$ZSH`) is present, themeview sources OMZ's
+`lib/git.zsh` so themes that call `git_prompt_info`,
+`parse_git_dirty`, or read `$ZSH_THEME_GIT_PROMPT_*` work without
+needing the full OMZ runtime. `autoload -U colors && colors` also runs
+unconditionally, so `$fg[red]` / `$fg_bold[white]` / `$reset_color` are
+populated. Most stock OMZ themes (`fox`, `robbyrussell`, `agnoster`,
+etc.) render correctly.
+
+Themes that pull in OMZ plugins beyond `git`, or require the full
+framework boot, will source but leave those segments empty.
+
+## Other limitations
+
 - **Right-prompt alignment is approximate.** themeview measures visible
   width by stripping CSI escapes, which handles `%F{...}/%f` and standard
   ANSI but not zero-width grapheme tricks or terminal-specific sequences.
 - **`vcs_info`-based themes** rely on `precmd` populating
   `${vcs_info_msg_0_}`. themeview runs all `precmd_functions` before each
   render, so this usually works — but unusual configurations may not.
+- **24-bit color (`%F{#RRGGBB}`)** requires a truecolor terminal
+  (`$COLORTERM=truecolor` and a modern emulator like Ghostty, iTerm2,
+  Alacritty, or Kitty). Terminals stuck at 256-color will downsample or
+  drop hex colors entirely.
 
 ## License
 
